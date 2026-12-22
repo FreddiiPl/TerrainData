@@ -9,6 +9,15 @@ DEM sources (currently):
 
 and generating the Terrain model from the downloaded source files (tiles).
 
+Note: You will need to have your own authentication tokens available inside a credentials file.
+
+credentials.env:
+```
+OpenTopography_API_Key=...
+lantmateriet_username=...
+lantmateriet_password=...
+```
+
 ## Region bounds
 
 There are currently two methods of generating the bounding box for the height model.
