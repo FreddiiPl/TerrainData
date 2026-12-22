@@ -8,6 +8,5 @@ rasterio
 scipy
 cartopy
 matplotlib
-dotenv
-ipykernel
+python-dotenv
 pyvista
