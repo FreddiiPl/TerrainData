@@ -18,6 +18,14 @@ lantmateriet_username=...
 lantmateriet_password=...
 ```
 
+## Installation
+
+```bash
+git clone https://github.com
+cd TerrainData
+pip install -r requirements.txt
+```
+
 ## Region bounds
 
 There are currently two methods of generating the bounding box for the height model.
