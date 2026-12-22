@@ -39,6 +39,7 @@ terrain.plot_3d(height_scale=15.0, savefig="3d_sweden.png")
 ```
 
 <img width="5120" height="2764" alt="image" src="https://github.com/user-attachments/assets/f8411d72-82d5-4717-8850-4992ef3b3f79" />
+
 ## Horizon Elevation mask
 
 From the resulting terrain class object, one can so-far generate a horizon elevation mask, given the bounds generated and given a point p:
