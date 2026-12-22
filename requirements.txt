@@ -1,12 +1,13 @@
 tqdm
-dotenv
 numpy
 requests
 polars
-pyproj
 geopandas
 shapely
 rasterio
 scipy
 cartopy
 matplotlib
+dotenv
+ipykernel
+pyvista
