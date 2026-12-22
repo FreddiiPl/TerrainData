@@ -1,230 +1,222 @@
-from urllib.parse import ParseResult, urlencode, urlunparse
+from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
-from tqdm import tqdm
+from urllib.parse import ParseResult, urlencode, urlunparse
+
 from dotenv import load_dotenv
 import numpy as np
+import rasterio
+from rasterio.enums import Resampling
+from rasterio.merge import merge
 import requests
-import os
-
-script_dir = Path(__file__).resolve().parent
-credentials_path = script_dir / "../credentials.env"
-
-load_dotenv(credentials_path)
-
-from urllib.parse import ParseResult, urlencode, urlunparse
-from pathlib import Path
 from tqdm import tqdm
-from dotenv import load_dotenv
-import numpy as np
-import requests
-import os
 
 script_dir = Path(__file__).resolve().parent
-credentials_path = script_dir / "credentials.env"
-
-load_dotenv(credentials_path)
+load_dotenv(script_dir / "credentials.env")
+load_dotenv(script_dir / "../credentials.env")
 
 class OpenTopography:
     
     SCHEME        = "https"
     NETLOCATION   = "portal.opentopography.org"
     BASE          = "API"
+    NATIVE_CRS    = "EPSG:4326"
     
     NAME          = {"global": "globaldem", "usgs": "usgsdem"}
     VALID_FORMATS = {"GTiff": "tif", "AAIGrid": "asc", "HFA": "img"}
     
+    MAX_TILE_DEG: dict[str, float] = {
+        "COP30": 4.0,
+        "COP90": 10.0,
+        "SRTMGL1": 4.0,
+        "SRTMGL3": 10.0,
+    }
+    
     
     def __init__(self,
-                demtype=None,
-                south=None,
-                north=None,
-                west=None,
-                east=None,
-                outputFormat=None,
-                dataserver=None,
-                dir=None,
+                demtype: str,
+                south: float,
+                north: float,
+                west: float,
+                east: float,
+                outputFormat: str = "GTiff",
+                dataserver: str = "global",
+                cache_dir: str | Path | None = None,
+                api_key: str | None = None,
                 ):
-        self.south = south
-        self.north = north
-        self.west = west
-        self.east = east
         
+        if dataserver not in self.NAME:
+            raise ValueError(f"Unsupported dataserver '{dataserver}'. Choose from {list(self.NAME)}.")
+        if outputFormat not in self.VALID_FORMATS:
+            raise ValueError(f"Unsupported outputFormat '{outputFormat}'. Choose from {list(self.VALID_FORMATS)}.")
+        
+        
+        self.south = float(south)
+        self.north = float(north)
+        self.west = float(west)
+        self.east = float(east)
+
         self.demtype = demtype
         self.outputFormat = outputFormat
         self.dataserver = dataserver
+        self.server = f"{self.BASE}/{self.NAME[dataserver]}"
         
-        self.scheme = self.SCHEME
-        self.netlocation = self.NETLOCATION
-        self.name = self.NAME[dataserver]
- 
-        self.api_key = os.getenv("OpenTopography_API_Key")
-        self.server = f"{self.BASE}/{self.name}"
-        
-        self.dir = dir
-        if dir is not None:  
-            self._cache(dir=self.dir)
-        else:
-            self._cache()
-
-        if outputFormat in self.VALID_FORMATS.keys():
-            file_extension = self.VALID_FORMATS[outputFormat]
-            
-            self.filename = (
-                f"{demtype}"
-                f"_{south}"
-                f"_{north}"
-                f"_{west}"
-                f"_{east}"
-                f".{file_extension}"
-            )
-            
-            self.filepath = Path(self.cache_dir) / self.filename
-            
-            self.url = self._url()
-            
-        
-    def download(self):
-        
-        if not self.filepath.is_file():
-            
-            try:
-                print("Fetching response...")
-                response = requests.get(self.url, stream=True)
-                
-                content_type = response.headers.get("Content-Type", "")
-                
-                if "application/xml" in content_type or "text/xml" in content_type:
-                    raise RuntimeError(response.text)
-                
-                response.raise_for_status()
-                
-            except (requests.exceptions.HTTPError, RuntimeError) as e:
-                print("API Error:", e)
-                raise
-
-            total_bytes = int(response.headers.get("content-length", 0))
-            # total_gb    = total_bytes / (1024 ** 3)
-            chunk_size = 1024 * 1024
-            
-            with self.filepath.open("wb") as f:
-                with tqdm(
-                          total=total_bytes,
-                          unit="B",
-                          unit_scale=True,
-                          unit_divisor=1024,
-                          desc="Downloading Elevation Data"
-                          ) as pbar:
-                                for chunk in response.iter_content(chunk_size=chunk_size):
-                                    if chunk:
-                                        f.write(chunk)
-                                        pbar.update(len(chunk))
-        
-        
-        return self.filepath.absolute()
-    
-    
-    def download_recursive(self, south, north, west, east, depth=0, max_depth=6):
-        south = np.round(south, 3)
-        north = np.round(north, 3)
-        west = np.round(west, 3)
-        east = np.round(east, 3)
-        
-        topo = OpenTopography(
-                demtype=self.demtype,
-                south=south,
-                north=north,
-                west=west,
-                east=east,
-                outputFormat=self.outputFormat,
-                dataserver=self.dataserver,
-                dir=self.cache_dir
+        self.api_key = api_key or os.getenv("OpenTopography_API_Key")
+        if not self.api_key:
+            raise ValueError(
+                "OpenTopography API key missing. Set 'OpenTopography_API_Key' in your "
+                "environment or credentials.env, or pass `api_key` explicitly."
             )
         
-        if topo.filepath.is_file():
-            return [topo.filepath]
-
-        try:
-            filepath = topo.download()
-            return [filepath]
-        
-        except Exception as e:
-            msg = str(e)
-            
-            if "maximum area" not in msg.lower():
-                raise
-
-            if depth >= max_depth:
-                print("Max recursion depth reached, skipping",
-                        south, north, west, east)
-                return []
-            
-            print(f"Splitting tile at depth {depth}")
-            
-            
-            mid_lat = (south + north) / 2
-            mid_lon = (west + east) / 2
-
-            tiles = [
-                (south, mid_lat, west, mid_lon),
-                (south, mid_lat, mid_lon, east),
-                (mid_lat, north, west, mid_lon),
-                (mid_lat, north, mid_lon, east),
-            ]
-
-
-            results = []
-            for s, n, w, e in tiles:
-                results.extend(self.download_recursive(s, n, w, e, depth+1, max_depth))
-            
-            print("Finished!")
-            return results
-
-        else:
-            raise
-            
-            
-    def _url(self):
+        self.session = requests.Session()
+        self.cache_dir = self._init_cache_dir(cache_dir)
+    
+    
+    def _init_cache_dir(self, dir_path: str | Path | None) -> Path:
+        if dir_path is None:
+            dir_path = os.environ.get("CACHE_DIR", f"./cache_directory/{self.demtype}")
+        path = Path(dir_path).expanduser().resolve()
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+    
+    
+    def _build_url(self, south: float, north: float, west: float, east: float) -> str:
         parameters = {
             "demtype": self.demtype,
-            "south": self.south,
-            "north": self.north,
-            "west": self.west,
-            "east": self.east,
+            "south": south,
+            "north": north,
+            "west": west,
+            "east": east,
             "outputFormat": self.outputFormat,
             "API_Key": self.api_key,
         }
-        
-        
         components = ParseResult(
-            scheme=self.scheme,
-            netloc=self.netlocation,
+            scheme=self.SCHEME,
+            netloc=self.NETLOCATION,
             path=self.server,
             params="",
             query=urlencode(parameters),
-            fragment=""
+            fragment="",
         )
-        
         return urlunparse(components)
     
-    def _cache(self,dir=None):
-        if dir is None:
-            dir = os.environ.get("CACHE_DIR", "./cache_directory")
-            
+    
+    def _tile_filepath(self, south: float, north: float, west: float, east: float) -> Path:
+        ext = self.VALID_FORMATS[self.outputFormat]
+        filename = f"{self.demtype}_{south:.4f}_{north:.4f}_{west:.4f}_{east:.4f}.{ext}"
+        return self.cache_dir / filename
+
+    
+    def _plan_tiles(self, max_deg: float | None = None) -> list[tuple[float, float, float, float]]:
+        step = max_deg or self.MAX_TILE_DEG.get(self.demtype, 4.0)
+
+        lat_edges = np.arange(self.south, self.north, step)
+        if len(lat_edges) == 0 or lat_edges[-1] < self.north:
+            lat_edges = np.append(lat_edges, self.north)
+
+        lon_edges = np.arange(self.west, self.east, step)
+        if len(lon_edges) == 0 or lon_edges[-1] < self.east:
+            lon_edges = np.append(lon_edges, self.east)
+
+        tiles = []
+        for i in range(len(lat_edges) - 1):
+            for j in range(len(lon_edges) - 1):
+                tiles.append(
+                    (
+                        round(float(lat_edges[i]), 4),
+                        round(float(lat_edges[i + 1]), 4),
+                        round(float(lon_edges[j]), 4),
+                        round(float(lon_edges[j + 1]), 4),
+                    )
+                )
+        return tiles
         
-        self.cache_dir = Path(dir).expanduser().resolve().absolute()
         
+    
+    def download_tile(self, bbox: tuple[float, float, float, float]) -> Path:
+        south, north, west, east = bbox
+        filepath = self._tile_filepath(south, north, west, east)
+
+        if filepath.is_file():
+            return filepath
         
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        url = self._build_url(south, north, west, east)
+        tmp_filepath = filepath.with_suffix(f"{filepath.suffix}.tmp")
+
+        try:
+            with self.session.get(url, stream=True, timeout=60) as response:
+                content_type = response.headers.get("Content-Type", "")
+                if "xml" in content_type.lower():
+                    raise RuntimeError(response.text)
+                response.raise_for_status()
+                
+                total_bytes = int(response.headers.get("content-length", 0))
+                with (
+                    tmp_filepath.open("wb") as f,
+                    tqdm(
+                        total=total_bytes,
+                        unit="B",
+                        unit_scale=True,
+                        unit_divisor=1024,
+                        desc=filepath.name,
+                        leave=False,
+                    ) as pbar,
+                ):
+                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        if chunk:
+                            f.write(chunk)
+                            pbar.update(len(chunk))
+
+            tmp_filepath.replace(filepath)
+            return filepath
+        
+        except Exception as e:
+            if tmp_filepath.exists():
+                tmp_filepath.unlink()
+                
+            raise RuntimeError(f"OpenTopography API Error for {bbox}: {e}") from e
+    
+    def download_parallel(self, workers: int = 4) -> list[Path]:
+        tiles = self._plan_tiles()
+        print(f"Fetching {len(tiles)} {self.demtype} tile(s) with {workers} workers...")
+
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            filepaths = list(executor.map(self.download_tile, tiles))
+
+        return filepaths
+        
+    def fetch_window(
+        self,
+        nr_points: int | None = None,
+        res: float | tuple[float, float] | None = None,
+        workers: int = 4,
+        resampling: Resampling = Resampling.bilinear,
+    ) -> tuple[np.ndarray, rasterio.Affine, str]:
+        
+        filepaths = self.download_parallel(workers=workers)
+        bounds_wgs84 = (self.west, self.south, self.east, self.north)
+
+        target_res = res
+        if target_res is None and nr_points is not None:
+            res_x = (self.east - self.west) / nr_points
+            res_y = (self.north - self.south) / nr_points
+            target_res = (res_x, res_y)
+
+        mosaic, out_transform = merge(
+            filepaths,
+            bounds=bounds_wgs84,
+            res=target_res,
+            nodata=np.nan,
+            resampling=resampling,
+        )
+
+        elevation = mosaic[0].astype(np.float32)
+        return elevation, out_transform, self.NATIVE_CRS
     
     
-    def _clear_cache(self,):
-        for file in list(self.cache_dir.iterdir()):
+    def clear_cache(self):
+        for file in self.cache_dir.iterdir():
             if file.is_file():
-                try:
-                    file.unlink()
-                    print(f"rm {file}")
-                except OSError as e:
-                    print(f"Could not delete {file}: {e}")
+                file.unlink()
   
     
-
