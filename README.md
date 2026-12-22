@@ -18,7 +18,8 @@ test = Region.from_country("sweden")
 terrain = test.generate(res=(1,1), demtype="Lantmateriet", stream=True)
 ```
 
-<img width="5120" height="2764" alt="image" src="https://github.com/user-attachments/assets/f62eb5a8-49d2-4d5c-af82-26abe566e44e" />
+<img width="5120" height="2764" alt="image" src="https://github.com/user-attachments/assets/f8411d72-82d5-4717-8850-4992ef3b3f79" />
+
 
 
 and custom bounds:
