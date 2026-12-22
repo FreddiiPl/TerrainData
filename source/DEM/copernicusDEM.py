@@ -1,30 +1,27 @@
-import os
+from pathlib import Path
 from source.DEM.OpenTopo.OpenTopography import OpenTopography
 
 
 class copernicusDEM(OpenTopography):
 
-    valid_demtype = {"COP30", "COP90"}
+    VALID_DEMTYPES = {"COP30", "COP90"}
 
-    def __init__(self,
-                south=None,
-                north=None,
-                west=None,
-                east=None,
-                demtype="COP30"):
+    def __init__(
+        self,
+        south: float,
+        north: float,
+        west: float,
+        east: float,
+        demtype: str = "COP30",
+        cache_dir: str | Path | None = None,
+        api_key: str | None = None,
+    ):  
         
-        self.south = south
-        self.north = north
-        self.west = west
-        self.east = east
-
-        if demtype not in self.valid_demtype:
+        if demtype not in self.VALID_DEMTYPES:
             raise ValueError(
-                f"{demtype} is not a valid type! Only supporting {self.valid_demtype}"
-                )
+                f"'{demtype}' is not valid. Supported types: {self.VALID_DEMTYPES}"
+            )
 
-
-        self.dir = os.environ.get("CACHE_DIR", f"./cache_directory/{demtype}")
         super().__init__(
             demtype=demtype,
             south=south,
@@ -33,5 +30,6 @@ class copernicusDEM(OpenTopography):
             east=east,
             outputFormat="GTiff",
             dataserver="global",
-            dir=self.dir
+            cache_dir=cache_dir,
+            api_key=api_key,
         )
