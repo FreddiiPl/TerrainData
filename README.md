@@ -18,7 +18,7 @@ test = Region.from_country("sweden")
 terrain = test.generate(res=(1,1), demtype="Lantmateriet", stream=True)
 ```
 
-<img width="5120" height="2764" alt="image" src="https://github.com/user-attachments/assets/645b5c33-d5fa-4cf0-889c-0370a1538082" />
+<img width="5120" height="2764" alt="image" src="https://github.com/user-attachments/assets/f62eb5a8-49d2-4d5c-af82-26abe566e44e" />
 
 
 and custom bounds:
@@ -35,8 +35,7 @@ test = Region.from_bounds(
 terrain = test.generate(nr_points=2000, demtype="COP30", stream=True, workers=8)
 ```
 
-<img width="5120" height="2764" alt="image" src="https://github.com/user-attachments/assets/f62eb5a8-49d2-4d5c-af82-26abe566e44e" />
-
+<img width="5120" height="2764" alt="image" src="https://github.com/user-attachments/assets/645b5c33-d5fa-4cf0-889c-0370a1538082" />
 ## Horizon Elevation mask
 
 From the resulting terrain class object, one can so-far generate a horizon elevation mask, given the bounds generated and given a point p:
