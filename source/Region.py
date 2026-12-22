@@ -2,14 +2,18 @@ from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
-from shapely import points
+import rasterio
+
+from rasterio.enums import Resampling
+from rasterio.features import geometry_mask
+from rasterio.merge import merge
+
 from shapely.geometry import box
 
 from source.DEM.copernicusDEM import copernicusDEM
 from source.DEM.Lantmateriet import Lantmateriet
 from source.Terrain import Terrain
 
-import rasterio
 
 class Region:
 
@@ -18,239 +22,140 @@ class Region:
         "Files/CNTR_RG_01M_2024_4326.gpkg"
     )
 
-    def __init__(self, geometry):
-
+    def __init__(self, geometry, name: str = "Custom Region"):
+        self.name = name
         if isinstance(geometry, gpd.GeoSeries):
-
             self.geometry = gpd.GeoDataFrame(
                 geometry=geometry,
                 crs=geometry.crs
             )
-
         elif isinstance(geometry, gpd.GeoDataFrame):
-
             self.geometry = geometry
-
         else:
             raise TypeError(
                 "geometry must be GeoSeries or GeoDataFrame"
             )
 
+
     @classmethod
-    def from_country(cls, country):
-
+    def from_country(cls, country: str):
         gdf = gpd.read_file(cls.DATA_PATH)
-
-        match = gdf[
-            gdf["NAME_ENGL"].str.lower()
-            == country.lower()
-        ]
-
+        match = gdf[gdf["NAME_ENGL"].str.lower() == country.lower()]
         if match.empty:
             raise ValueError(
                 f"Unknown country '{country}'"
             )
-
-        return cls(match)
+        return cls(match, name=country.title())
     
     @classmethod
     def from_bounds(
         cls,
-        west,
-        east,
-        south,
-        north,
-        crs="EPSG:4326"
+        west: float,
+        east: float,
+        south: float,
+        north: float,
+        crs: str="EPSG:4326",
+        name: str = "Bounding Box",
     ):
-
         bbox = gpd.GeoDataFrame(
-            geometry=[
-                box(
-                    west,
-                    south,
-                    east,
-                    north
-                )
-            ],
+            geometry=[box(west,south,east,north)],
             crs=crs
         )
-
-        return cls(bbox)
+        return cls(bbox, name=name)
     
 
     @classmethod
-    def from_geometry(
-        cls,
-        geometry,
-        crs="EPSG:4326"
+    def from_geometry(cls,geometry,crs: str ="EPSG:4326", name: str = "Custom Geometry"
     ):
+        gdf = gpd.GeoDataFrame(geometry=[geometry],crs=crs)
+        return cls(gdf, name=name)
 
-        gdf = gpd.GeoDataFrame(
-            geometry=[geometry],
-            crs=crs
-        )
-
-        return cls(gdf)
 
     @property
     def bounds(self):
-
         return self.geometry.total_bounds
 
+    def _apply_polygon_mask(
+        self, elevation: np.ndarray, transform: rasterio.Affine, crs: str
+        ) -> np.ndarray:
+        
+        region_proj = self.geometry.to_crs(crs)
+        geom_union = region_proj.union_all()
+        
+        if geom_union.equals(box(*geom_union.bounds)):
+            return elevation
 
-    def generate_gridpoints(
-        self,
-        nr_points,
-        epsg="EPSG:3035"
-    ):
-
-        region = self.geometry.to_crs(epsg)
-
-        minx, miny, maxx, maxy = region.total_bounds
-
-        x = np.linspace(
-            minx,
-            maxx,
-            nr_points
+        
+        outside_mask = geometry_mask(
+            geometries=region_proj.geometry,
+            out_shape=elevation.shape,
+            transform=transform,
+            invert=False,
         )
-
-        y = np.linspace(
-            miny,
-            maxy,
-            nr_points
-        )
-
-        xx, yy = np.meshgrid(x, y)
-
-        pts = points(
-            xx.ravel(),
-            yy.ravel()
-        )
-
-        grid = gpd.GeoDataFrame(
-            geometry=pts,
-            crs=epsg
-        )
-
-        grid = gpd.sjoin(
-            grid,
-            region,
-            predicate="within"
-        )
-
-        return grid
+        
+        masked_elevation = elevation.astype(np.float32, copy=True)
+        masked_elevation[outside_mask] = np.nan
+        return masked_elevation
     
-
+    
     def generate(
-        self,
-        nr_points,
-        demtype,
-        workers=1
-    ):
-
-        grid = self.generate_gridpoints(
-            nr_points=nr_points
-        )
-
-        return self.fetch_dem_heights(
-            grid,
-            demtype=demtype,
-            workers=workers
-        )
-    
-
-    def fetch_dem_heights(self, data, demtype="COP30",
-                          workers=1):
-        minx, miny, maxx, maxy = (
-            data.to_crs("EPSG:4326")
-            .total_bounds
-        )
+        self, 
+        nr_points: int = 500, demtype: str = "Lantmateriet", 
+        res: tuple[float, float] | None = None,
+        workers: int = 4, stream: bool = True
+        ) -> Terrain:
         
+        minx, miny, maxx, maxy = self.geometry.to_crs("EPSG:4326").total_bounds
         match demtype:
-            case "COP30":
-                topo = copernicusDEM(demtype=demtype,
-                                     south=miny,
-                                     north=maxy,
-                                     west=minx,
-                                     east=maxx)
-        
-                filepaths = topo.download_recursive(south=miny,
-                                                    north=maxy,
-                                                    west=minx,
-                                                    east=maxx)
-            
             case "Lantmateriet":
                 topo = Lantmateriet(
-                    south=miny,
-                    north=maxy,
-                    west=minx,
-                    east=maxx
+                    south=miny, north=maxy, west=minx, east=maxx
                 )
-                print("Downloading dem from Lantmäteriet Markhöjdmodell")
-                filepaths = topo.download_parallel(workers=workers)
+                
+                if stream:
+                    elevation, transform, crs = topo.fetch_window(nr_points=nr_points, res=res)
+                else:
+                    filepaths = topo.download_parallel(workers=workers)
+                    elevation, transform, crs = self._merge_local_files(
+                        filepaths, nr_points=nr_points
+                    )
+            
+            case "COP30" | "COP90":
+                topo = copernicusDEM(
+                    demtype=demtype, south=miny, north=maxy, west=minx, east=maxx
+                )
+                
+                elevation, transform, crs = topo.fetch_window(
+                    nr_points=nr_points, workers=workers
+                )
 
-        # # test
-        # with rasterio.open(filepaths[0]) as src:
-        #     print(src.crs)
-        #     print(src.bounds)
-        #     print(src.count)
+            case _:
+                raise ValueError(f"Unsupported demtype: '{demtype}'")
 
-        #     arr = src.read(1)
-
-        #     print(arr.min())
-        #     print(arr.max())
-        #     print(src.nodata)
+        elevation = self._apply_polygon_mask(elevation, transform, crs)
         
-        terrain  = self.construct_heights_from_filepath(filepaths, data)
-            
-        return terrain
+        return Terrain(
+            elevation=elevation,
+            transform=transform,
+            crs=crs,
+            region=self.geometry,
+            title=f"{self.name} ({demtype})",
+        )
     
-    def construct_heights_from_filepath(self, filepaths, grid):
-            
-            new_grid = grid.to_crs("EPSG:4326").copy()
-            
-            heights = np.full(len(new_grid), np.nan)
-            
-            for filepath in filepaths:
-                nans_mask = np.isnan(heights)
-                if not np.any(nans_mask):
-                    break
-                
-                with rasterio.open(filepath) as src:
-                    projected_grid = (
-                        grid
-                        .to_crs(src.crs)
-                        .copy()
-                    )
-                    xs = projected_grid.geometry.x.values
-                    ys = projected_grid.geometry.y.values
-                    
-                    rows, cols = rasterio.transform.rowcol(src.transform, xs, ys)
-                    rows = np.array(rows)
-                    cols = np.array(cols)
-
-                    valid_idx = (
-                        (rows >= 0) & (rows < src.height) & 
-                        (cols >= 0) & (cols < src.width) & 
-                        nans_mask
-                    )
-                    
-                    if not np.any(valid_idx):
-                        continue
-                    
-                    band_data = src.read(1)
-                    pixel_vals = band_data[rows[valid_idx], cols[valid_idx]]
-                    
-                    if src.nodata is not None:
-                        is_valid_val = pixel_vals != src.nodata
-                        final_idx = np.where(valid_idx)[0][is_valid_val]
-                        heights[final_idx] = pixel_vals[is_valid_val]
-                    else:
-                        heights[valid_idx] = pixel_vals
-                
-            new_grid["height"] = heights
-                    
-            return Terrain(
-                data=new_grid,
-                region=self.geometry
-            )
+    def _merge_local_files(
+        self, filepaths: list[Path], nr_points: int
+    ) -> tuple[np.ndarray, rasterio.Affine, str]:
+        with rasterio.open(filepaths[0]) as src:
+            tile_crs = src.crs.to_string()
+        
+        b_minx, b_miny, b_maxx, b_maxy = self.geometry.to_crs(tile_crs).total_bounds
+        res_x = (b_maxx - b_minx) / nr_points
+        res_y = (b_maxy - b_miny) / nr_points
+    
+        mosaic, out_transform = merge(
+            filepaths,
+            bounds=(b_minx, b_miny, b_maxx, b_maxy),
+            res=(res_x, res_y),
+            resampling=Resampling.bilinear,
+        )
+        return mosaic[0].astype(np.float32), out_transform, tile_crs
