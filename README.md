@@ -27,9 +27,7 @@ terrain = test.generate(res=(1,1), demtype="Lantmateriet", stream=True)
 terrain.plot_3d(height_scale=4.0, savefig="3d_lantmateriet.png")
 ```
 
-<img width="5120" height="2764" alt="image" src="https://github.com/user-attachments/assets/93020827-0a18-4cde-ba9d-edc2524306bf" />
-
-
+<img width="5120" height="2764" alt="image" src="https://github.com/user-attachments/assets/7b1c67e2-7654-4bdf-afbe-613accdc4464" />
 
 and custom bounds:
 ```
