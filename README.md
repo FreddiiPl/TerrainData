@@ -24,6 +24,7 @@ test = Region.from_bounds(
     name="test",
 )
 terrain = test.generate(res=(1,1), demtype="Lantmateriet", stream=True)
+terrain.plot_3d(height_scale=4.0, savefig="3d_lantmateriet.png")
 ```
 
 <img width="5120" height="2764" alt="image" src="https://github.com/user-attachments/assets/93020827-0a18-4cde-ba9d-edc2524306bf" />
@@ -34,6 +35,7 @@ and custom bounds:
 ```
 test = Region.from_country("sweden")
 terrain = test.generate(nr_points=2000, demtype="COP30", stream=True, workers=8)
+terrain.plot_3d(height_scale=15.0, savefig="3d_sweden.png")
 ```
 
 <img width="5120" height="2764" alt="image" src="https://github.com/user-attachments/assets/f8411d72-82d5-4717-8850-4992ef3b3f79" />
