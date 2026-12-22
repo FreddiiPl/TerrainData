@@ -14,16 +14,6 @@ and generating the Terrain model from the downloaded source files (tiles).
 There are currently two methods of generating the bounding box for the height model.
 These two options are country bounds:
 ```
-test = Region.from_country("sweden")
-terrain = test.generate(res=(1,1), demtype="Lantmateriet", stream=True)
-```
-
-<img width="5120" height="2764" alt="image" src="https://github.com/user-attachments/assets/f8411d72-82d5-4717-8850-4992ef3b3f79" />
-
-
-
-and custom bounds:
-```
 p1 = (12.093201,57.813218)
 rnge = 0.0841
 test = Region.from_bounds(
@@ -33,10 +23,20 @@ test = Region.from_bounds(
     north=p1[1] + rnge,
     name="test",
 )
+terrain = test.generate(res=(1,1), demtype="Lantmateriet", stream=True)
+```
+
+<img width="5120" height="2764" alt="image" src="https://github.com/user-attachments/assets/93020827-0a18-4cde-ba9d-edc2524306bf" />
+
+
+
+and custom bounds:
+```
+test = Region.from_country("sweden")
 terrain = test.generate(nr_points=2000, demtype="COP30", stream=True, workers=8)
 ```
 
-<img width="5120" height="2764" alt="image" src="https://github.com/user-attachments/assets/645b5c33-d5fa-4cf0-889c-0370a1538082" />
+<img width="5120" height="2764" alt="image" src="https://github.com/user-attachments/assets/f8411d72-82d5-4717-8850-4992ef3b3f79" />
 ## Horizon Elevation mask
 
 From the resulting terrain class object, one can so-far generate a horizon elevation mask, given the bounds generated and given a point p:
