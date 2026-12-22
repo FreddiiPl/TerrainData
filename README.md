@@ -46,7 +46,7 @@ terrain.plot_3d(height_scale=4.0, savefig="3d_lantmateriet.png")
 
 <img width="5120" height="2764" alt="image" src="https://github.com/user-attachments/assets/7b1c67e2-7654-4bdf-afbe-613accdc4464" />
 
-and country boundscustom bounds:
+and country bounds:
 ```
 test = Region.from_country("sweden")
 terrain = test.generate(nr_points=2000, demtype="COP30", stream=True, workers=8)
